@@ -197,6 +197,8 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("привет", r["output"])
         r = self.call("run_code", code="result = x + QgsProject.instance().count()")["result"]
         self.assertEqual(r["result"], 20)
+        r = self.call("run_code", code="result = QDockWidget.__name__ + QAction.__name__")["result"]
+        self.assertEqual(r["result"], "QDockWidgetQAction")  # окна и действия — без импорта
         r = self.call("run_code", code="1/0")["result"]
         self.assertFalse(r["ok"])
         self.assertIn("ZeroDivisionError", r["output"])

@@ -346,7 +346,8 @@ class Commands:
                                "Разрешить Claude выполнять код Python в QGIS»")
         if self.namespace is None:
             self.namespace = {"iface": self.iface}
-            exec("from qgis.core import *\nfrom qgis.gui import *\nfrom qgis.PyQt.QtCore import *", self.namespace)
+            exec("from qgis.core import *\nfrom qgis.gui import *\nfrom qgis.PyQt.QtCore import *\n"
+                 "from qgis.PyQt.QtGui import *\nfrom qgis.PyQt.QtWidgets import *", self.namespace)
         self.namespace.pop("result", None)
         out = io.StringIO()
         ok = True

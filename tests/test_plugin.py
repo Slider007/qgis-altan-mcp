@@ -203,6 +203,34 @@ class BridgeTest(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("ZeroDivisionError", r["output"])
 
+    def test_run_code_crash_chain_refused(self):
+        QgsSettings().setValue(ALLOW_CODE, True)
+        for code in ("fmt = leg.style(st).textFormat()",
+                     "f = leg.style(QgsLegendStyle.Style.Title).textFormat().font()",
+                     "f = leg.style( st )\n  .textFormat()"):
+            r = self.call("run_code", code=code)
+            self.assertIn("QgsLegendStyle(leg.style(st))", r["error"], code)
+        r = self.call("run_code", code="s = QgsLegendStyle()\nfmt = QgsTextFormat(s.textFormat())\n"
+                                       "result = fmt.font().family() is not None")["result"]
+        self.assertTrue(r["result"], r["output"])
+
+    def test_run_code_backs_up_unsaved_project(self):
+        QgsSettings().setValue(ALLOW_CODE, True)
+        QgsProject.instance().clear()
+        self.assertNotIn("backup", self.call("run_code", code="result = 1")["result"])
+        self.add_points()
+        project = QgsProject.instance()
+        project.setFileName(os.path.join(PROFILE, "проект.qgz"))
+        project.setDirty(True)
+        r = self.call("run_code", code="result = 2")["result"]
+        self.assertTrue(os.path.isfile(r["backup"]), r)
+        self.assertEqual(project.fileName(), os.path.join(PROFILE, "проект.qgz"))
+        self.assertTrue(project.isDirty())
+        check = QgsProject()
+        self.assertTrue(check.read(r["backup"]))
+        self.assertEqual(len(check.mapLayers()), 1)
+        os.remove(r["backup"])
+
     def test_log_has_no_params(self):
         QgsSettings().setValue(ALLOW_CODE, True)
         self.call("run_code", code="secret = 'token=abc123'")

@@ -7,7 +7,9 @@
 import contextlib
 import io
 import os
+import re
 import tempfile
+import time
 import traceback
 
 from qgis.core import (
@@ -34,6 +36,14 @@ SETTINGS = "altan_mcp/"
 ALLOW_CODE = SETTINGS + "allow_code"
 OUT_DIR = os.path.join(tempfile.gettempdir(), "altan_mcp")
 MAX_IMAGE = 1000  # длинная сторона картинки для Claude: больше — дороже, а видно не лучше
+BACKUPS = 10  # сколько резервных копий проекта держать в OUT_DIR/backup
+
+# Цепочки, на которых QGIS 4 падает (SIGSEGV, 02.12.2026): style() отдаёт временную копию,
+# textFormat() — ссылку на её поле, копия удаляется раньше, чем ссылкой воспользовались.
+CRASH_CHAIN = re.compile(r"\.style\s*\((?:[^()]|\([^()]*\))*\)\s*\.textFormat\s*\(")
+CRASH_HINT = ("Код не выполнен: цепочка «.style(…).textFormat()» роняет QGIS 4 (ссылка на поле временной копии). "
+              "Менять: s = QgsLegendStyle(leg.style(st)); s.setTextFormat(fmt); leg.setStyle(st, s). "
+              "Читать: s = QgsLegendStyle(leg.style(st)); fmt = QgsTextFormat(s.textFormat())")
 
 
 class CommandError(Exception):
@@ -98,6 +108,38 @@ def _plain(value):
     if hasattr(value, "isNull") and value.isNull():  # NULL QVariant в QGIS 3
         return None
     return str(value)
+
+
+def _backup_project():
+    """Несохранённый проект → копия .qgz во временной папке (если код уронит QGIS). Путь или None.
+
+    QgsProject.write(path) переименовывает проект, поэтому имя и «изменён» возвращаются.
+    MemoryLayerSaver пишет слои в памяти в копию и сбрасывает свой флаг — флаг тоже возвращается,
+    иначе при настоящем сохранении он может не записать изменения слоёв.
+    """
+    import qgis.utils
+
+    project = QgsProject.instance()
+    if not project.isDirty():
+        return None
+    folder = os.path.join(OUT_DIR, "backup")
+    os.makedirs(folder, exist_ok=True)
+    name = os.path.splitext(os.path.basename(project.fileName()))[0] or "project"
+    path = os.path.join(folder, "{}_{}.qgz".format(name, time.strftime("%Y%m%d_%H%M%S")))
+    saver = qgis.utils.plugins.get("MemoryLayerSaver")
+    flag = getattr(saver, "has_modified_layers", None)
+    old = project.fileName()
+    try:
+        ok = project.write(path)
+    finally:
+        project.setFileName(old)
+        project.setDirty(True)
+        if flag is not None:
+            saver.has_modified_layers = flag
+    copies = sorted((os.path.join(folder, f) for f in os.listdir(folder)), key=os.path.getmtime)
+    for f in copies[:-BACKUPS]:
+        os.remove(f)
+    return path if ok else None
 
 
 class Commands:
@@ -348,6 +390,9 @@ class Commands:
             self.namespace = {"iface": self.iface}
             exec("from qgis.core import *\nfrom qgis.gui import *\nfrom qgis.PyQt.QtCore import *\n"
                  "from qgis.PyQt.QtGui import *\nfrom qgis.PyQt.QtWidgets import *", self.namespace)
+        if CRASH_CHAIN.search(code):
+            raise CommandError(CRASH_HINT)
+        backup = _backup_project()
         self.namespace.pop("result", None)
         out = io.StringIO()
         ok = True
@@ -357,4 +402,7 @@ class Commands:
             except Exception:  # noqa: BLE001 — трассировка нужна Claude для исправления кода
                 ok = False
                 traceback.print_exc()
-        return {"ok": ok, "output": out.getvalue()[-20000:], "result": _plain(self.namespace.get("result"))}
+        answer = {"ok": ok, "output": out.getvalue()[-20000:], "result": _plain(self.namespace.get("result"))}
+        if backup:
+            answer["backup"] = backup
+        return answer

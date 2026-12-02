@@ -161,7 +161,9 @@ def reload_plugin(plugin: str) -> str:
 @mcp.tool()
 def run_code(code: str) -> dict:
     """Выполнить код PyQGIS в QGIS (если пользователь разрешил в меню). Доступны iface и qgis.core.
-    Вывод print возвращается; значение переменной result — тоже. Переменные сохраняются между вызовами."""
+    Вывод print возвращается; значение переменной result — тоже. Переменные сохраняются между вызовами.
+    Несохранённый проект перед выполнением копируется в .qgz (путь — в поле backup ответа).
+    Нельзя .style(…).textFormat() (роняет QGIS 4): s = QgsLegendStyle(leg.style(st)), затем s.textFormat()."""
     return call("run_code", code=code)
 
 
